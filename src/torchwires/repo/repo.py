@@ -18,11 +18,13 @@ class Repo:
             self,
             repo_name: str,
             experiment: str,
-            huggingface_repo_id: str | None = None
+            huggingface_repo_id: str | None = None,
+            load: bool = True,
     ):
         self._repo_name = repo_name
         self._experiment = experiment
         self._huggingface_repo_id = huggingface_repo_id
+        self._load = load
 
         self._models_repo = ModelsRepo()
         self._optimizers_repo = OptimizersRepo()
@@ -44,7 +46,8 @@ class Repo:
                 local_dir=self._repo_name,
             )
 
-        self.load()
+        if self._load:
+            self.load()
 
     @property
     def repo_name(self) -> str:
@@ -133,26 +136,28 @@ class Repo:
             value: nn.Module | torch.optim.Optimizer,
     ):
         if isinstance(value, nn.Module):
-            self._models_repo.register(
+            model_unit = self._models_repo.register(
                 name=name,
                 model=value,
-            ).load_model(
-                repo_name=self._repo_name,
-                experiment=self._experiment,
-                checkpoint=DEFAULT_CHECKPOINT_NAME
             )
+            if self._load:
+                model_unit.load_model(
+                    repo_name=self._repo_name,
+                    experiment=self._experiment,
+                    checkpoint=DEFAULT_CHECKPOINT_NAME
+                )
 
         elif isinstance(value, torch.optim.Optimizer):
             opt = self._optimizers_repo.register(
                 name=name,
                 optimizer=value,
             )
-
-            opt.load_optimizer(
-                repo_name=self._repo_name,
-                experiment=self._experiment,
-                checkpoint=DEFAULT_CHECKPOINT_NAME
-            )
+            if self._load:
+                opt.load_optimizer(
+                    repo_name=self._repo_name,
+                    experiment=self._experiment,
+                    checkpoint=DEFAULT_CHECKPOINT_NAME
+                )
 
             self._observer.track_features(opt.tracked_features)
         else:

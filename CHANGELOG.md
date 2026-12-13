@@ -12,6 +12,26 @@ All notable changes to this project are documented in this file.
 
 - Nothing
 
+## [1.1.1] - 2026-12-13
+
+### Added
+
+- Support `load: bool = True` in `Repo.__init__` to allow starting fresh runs without auto-loading existing checkpoints.
+- Automatic tensor device movement (`PassState.to(device)`) for batch inputs and nested structures in `Runner._run_batch`.
+- Notebook test suite under `tests/` covering quickstart/inference, callbacks & epoch resume, conditional wires & dependency injection, and `Visualizer`.
+- GPU MNIST classification example notebook in `examples/mnist_classifier.ipynb`.
+- Updated `README.md` with `v1.1.0`+ API examples and clearer walkthroughs.
+
+### Fixed
+
+- Removed unused `jinja2` import from `Runner` and cleaned up trailing space in `huggingface_hub` dependency in `pyproject.toml`.
+- Fixed falsy-zero bug in `Runner.train` where resuming after epoch `0` re-ran epoch `0`.
+- Fixed callback lifecycle hooks (`notify_train_start` vs premature `notify_epoch_start`) and added explicit validation for `backprob_losses`, split checks, and `AutoSaveCallback` / `EarlyStoppingCallback` parameters.
+- Deduplicated metric-monitoring callbacks via `MetricMonitorCallback`, fixing crashes when aggregating `torch.Tensor` values with `requires_grad=True` or on CUDA, and fixing `EarlyStoppingCallback` plateau counting.
+- Added `map_location="cpu"` to `OptimizerUnit.load_optimizer` and updated `OptimizerUnit.set_lr` to update all `param_groups`.
+- Guarded `NodeUnit._dynamic_call` against non-class type hints and `None`-returning wires.
+- Fixed `Visualizer` crashes on empty DataFrames and single-feature (`1x1` / 1-row) subplots using `squeeze=False`.
+
 ## [1.1.0] - 2026-09-19
 
 ### Changes

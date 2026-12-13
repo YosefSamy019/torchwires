@@ -64,6 +64,7 @@ class Observer:
         cache_path = os.path.join(
             repo_name, experiment, Observer._FILE_NAME_EXTENSION
         )
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
 
         with open(cache_path, "w") as f:
             json.dump(self._history_dict, f, indent=4)

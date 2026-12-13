@@ -1,7 +1,6 @@
-from typing import Any, Dict, Literal
+from typing import Any, Literal
 
 import torch
-from jinja2.optimizer import Optimizer
 
 from ..callbacks.autosave_callback import AutoSaveCallback
 from ..callbacks.callbacks_repo import CallbacksRepo
@@ -122,13 +121,14 @@ class Runner:
         flag_inference = state.split in ['val', 'test']
 
         # check flags
-        assert flag_train or flag_inference, ValueError(f"Unknown split {state.split}")
-        assert not (len(backprob_losses or []) > 0 and flag_inference), ValueError(
-            f"'backprob_losses' must be None in '{state.split}' Mode"
-        )
+        if not (flag_train or flag_inference):
+            raise ValueError(f"Unknown split {state.split}")
+        if len(backprob_losses or []) > 0 and flag_inference:
+            raise ValueError(f"'backprob_losses' must be None in '{state.split}' Mode")
 
         # set proper device
         self._models_repo.to(state.device)
+        state.to(state.device)
 
         # configure models
         if flag_train:
@@ -183,7 +183,10 @@ class Runner:
         # back prob
         if flag_train:
             for backprob_loss in backprob_losses or []:
-                state[backprob_loss].backward()
+                loss_tensor = state[backprob_loss]
+                if loss_tensor is None:
+                    raise KeyError(f"Backprop loss '{backprob_loss}' was not produced in PassState")
+                loss_tensor.backward()
 
         # optimizer step
         if flag_train:
@@ -200,14 +203,13 @@ class Runner:
     ):
         tqdm = Tqdm()
 
-        resume_epoch = (self._get_last_complete_epoch() or -1) + 1
-
-        self._callbacks_repo.notify_epoch_start()
+        last_complete_epoch = self._get_last_complete_epoch()
+        resume_epoch = 0 if last_complete_epoch is None else last_complete_epoch + 1
 
         if resume_epoch >= epochs:
             print_log(
                 title="Nothing to train",
-                content=f"last complete epoch={self._get_last_complete_epoch()}",
+                content=f"last complete epoch={last_complete_epoch}",
             )
             return
         else:
@@ -215,6 +217,8 @@ class Runner:
                 title="Start training",
                 content=f"from epoch={resume_epoch} to epoch={epochs}",
             )
+
+        self._callbacks_repo.notify_train_start()
 
         for epoch in range(resume_epoch, epochs):
 
@@ -292,7 +296,7 @@ class Runner:
             self,
             device: str | torch.device,
             inputs: dict[str, Any],
-    ) -> Dict[str, dict[str, Any]]:
+    ) -> dict[str, Any]:
         test_app_state = PassState(
             epoch=0,
             batch=0,
@@ -304,7 +308,7 @@ class Runner:
         if isinstance(inputs, dict):
             test_app_state.update(inputs)
         else:
-            raise TypeError('inputs must return a dict')
+            raise TypeError('inputs must be a dict')
 
         _ = self._run_batch(
             test_app_state,
