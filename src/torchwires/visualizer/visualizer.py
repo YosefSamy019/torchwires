@@ -4,7 +4,6 @@ from typing import Tuple, List
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.pyplot import title
 
 from ..common.logger.logger import print_log
 from ..repo.repo import Repo
@@ -15,18 +14,25 @@ class Visualizer:
     BATCH_COL = 'batch'
     EPOCH_COL = 'epoch'
     DEVICE_COL = 'device'
+    _BASE_COLS = {SPLIT_COL, BATCH_COL, EPOCH_COL, DEVICE_COL}
+
+    @staticmethod
+    def _feature_columns(columns) -> list[str]:
+        return [col for col in columns if col not in Visualizer._BASE_COLS]
 
     @staticmethod
     def display_df(
             repo: Repo
     ):
         df = repo.observer.get_pandas()
+        if df.empty:
+            return df
 
-        df.drop(columns=[Visualizer.BATCH_COL, Visualizer.DEVICE_COL], inplace=True)
+        df = df.drop(columns=[Visualizer.BATCH_COL, Visualizer.DEVICE_COL], errors='ignore')
 
         return df.groupby(
             [Visualizer.EPOCH_COL, Visualizer.SPLIT_COL]
-        ).mean()
+        ).mean(numeric_only=True)
 
     @staticmethod
     def visualize_repo(
@@ -37,27 +43,23 @@ class Visualizer:
             wspace: float = 1 / 3,
             hspace: float = 1 / 3,
     ):
+        df = repo.observer.get_pandas()
+        features_2_draw = Visualizer._feature_columns(df.columns)
+        if df.empty or not features_2_draw:
+            print_log(
+                title="Visualizer",
+                content="No tracked features to visualize",
+            )
+            return
+
         plt.style.use(
             plt.style.available[style_no]
         )
 
-        df = repo.observer.get_pandas()
-
         all_splits = ['train', 'val']
-
-        all_features = list(df.columns)
-
-        features_2_draw = all_features.copy()
-        features_2_draw.remove(Visualizer.EPOCH_COL)
-        features_2_draw.remove(Visualizer.BATCH_COL)
-        features_2_draw.remove(Visualizer.SPLIT_COL)
-        features_2_draw.remove(Visualizer.DEVICE_COL)
-
         n_rows = math.ceil(len(features_2_draw) / n_cols)
 
-        fig, axs = plt.subplots(nrows=n_rows, ncols=n_cols, )
-
-        axs = axs.reshape(n_rows, -1)
+        fig, axs = plt.subplots(nrows=n_rows, ncols=n_cols, squeeze=False)
 
         fig.suptitle(
             f"Repo: {repo.repo_name}/{repo.experiment}",
@@ -78,10 +80,12 @@ class Visualizer:
 
             for split in all_splits:
                 split_df = df[df[Visualizer.SPLIT_COL] == split]
+                if split_df.empty:
+                    continue
 
                 grouped_df = split_df.groupby(Visualizer.EPOCH_COL)
-                x_data = grouped_df[Visualizer.EPOCH_COL].mean()
                 y_data = grouped_df[feature].mean()
+                x_data = y_data.index
 
                 if np.all(np.isnan(y_data)):
                     continue
@@ -109,29 +113,31 @@ class Visualizer:
             wspace: float = 1 / 5,
             hspace: float = 1 / 3,
     ):
+        if not repos:
+            print_log(title="Visualizer", content="No repositories to compare")
+            return
+
+        all_features_set = set()
+        for repo in repos:
+            all_features_set.update(Visualizer._feature_columns(repo.observer.get_pandas().columns))
+
+        all_features = sorted(all_features_set)
+        if not all_features:
+            print_log(title="Visualizer", content="No tracked features to compare")
+            return
+
         plt.style.use(
             plt.style.available[style_no]
         )
 
         all_splits = ['train', 'val']
         n_cols = len(all_splits)
-
-        all_features = []
-
-        for repo in repos:
-            all_features.extend(repo.observer.get_pandas().columns.values.tolist())
-
-        all_features = list(set(all_features))
-        all_features.remove(Visualizer.EPOCH_COL)
-        all_features.remove(Visualizer.BATCH_COL)
-        all_features.remove(Visualizer.SPLIT_COL)
-        all_features.remove(Visualizer.DEVICE_COL)
-
         n_rows = len(all_features)
 
         fig, axs = plt.subplots(
             nrows=n_rows,
             ncols=n_cols,
+            squeeze=False,
         )
 
         fig.set_size_inches(
@@ -154,21 +160,25 @@ class Visualizer:
 
                 for repo in repos:
                     df = repo.observer.get_pandas()
+                    if df.empty or feature not in df.columns:
+                        continue
+
                     split_df = df[df[Visualizer.SPLIT_COL] == col]
+                    if split_df.empty:
+                        continue
 
-                    if feature in df.columns:
-                        grouped_df = split_df.groupby(Visualizer.EPOCH_COL)
-                        x_data = grouped_df[Visualizer.EPOCH_COL].mean()
-                        y_data = grouped_df[feature].mean()
+                    grouped_df = split_df.groupby(Visualizer.EPOCH_COL)
+                    y_data = grouped_df[feature].mean()
+                    x_data = y_data.index
 
-                        if np.all(np.isnan(y_data)):
-                            continue
+                    if np.all(np.isnan(y_data)):
+                        continue
 
-                        flag_del_cell = False
-                        axs[row_idx, col_idx].plot(
-                            x_data, y_data,
-                            label=f"{repo.repo_name}/{repo.experiment}",
-                        )
+                    flag_del_cell = False
+                    axs[row_idx, col_idx].plot(
+                        x_data, y_data,
+                        label=f"{repo.repo_name}/{repo.experiment}",
+                    )
 
                 if flag_del_cell:
                     fig.delaxes(axs[row_idx, col_idx])
@@ -187,11 +197,10 @@ class Visualizer:
             wspace: float = 1 / 5,
             hspace: float = 1 / 3,
             huggingface_repo_id: str | None = None,
-            exclude: set[str] = (
+            exclude: set[str] | tuple[str, ...] = (
                     '.cache',
             )
     ):
-
         folders = [
             name for name in os.listdir(repo_name)
             if os.path.isdir(os.path.join(repo_name, name))

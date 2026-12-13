@@ -34,7 +34,7 @@ class OptimizerUnit:
         )
 
         if os.path.isfile(path):
-            self._optimizer.load_state_dict(torch.load(path))
+            self._optimizer.load_state_dict(torch.load(path, map_location=torch.device("cpu")))
             print_log(
                 title=f"Optimizer {self._name} loaded",
                 content=f"path={path}",
@@ -90,5 +90,6 @@ class OptimizerUnit:
     def lr(self)->float:
         return self._optimizer.param_groups[0]['lr']
 
-    def set_lr(self, new_lr:float):
-        self._optimizer.param_groups[0]['lr'] = new_lr
+    def set_lr(self, new_lr: float):
+        for param_group in self._optimizer.param_groups:
+            param_group['lr'] = new_lr

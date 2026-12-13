@@ -1,6 +1,6 @@
 # TODO List
 
-* Test Optimizer LR Schedulers 
+* Test Optimizer LR Schedulers [Done]
 * Add callbacks [Done]
 * Automatic checkpoint [Done]
 * predict [Done]
@@ -10,4 +10,4 @@
 * compare 2 repos [Done]
 * prevent duplicate connections [Done]
 * Early Stopping CB [Done]
-* Do Examples
+* Do Examples [Done]

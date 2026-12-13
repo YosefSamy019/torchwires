@@ -12,9 +12,22 @@ class ModelUnit:
             self,
             name: str,
             model: torch.nn.Module,
+            device: torch.device | str | None = None,
     ):
         self._name = name
         self._model = model
+        self._device = device
+        if self._device is not None:
+            self._model.to(self._device)
+
+    @property
+    def device(self) -> torch.device | str | None:
+        return self._device
+
+    def set_device(self, device: torch.device | str | None):
+        self._device = device
+        if self._device is not None:
+            self._model.to(self._device)
 
     def load_model(
             self,
@@ -31,6 +44,8 @@ class ModelUnit:
 
         if os.path.isfile(path):
             self._model.load_state_dict(torch.load(path, map_location=torch.device("cpu")))
+            if self._device is not None:
+                self._model.to(self._device)
             print_log(
                 title=f"Model {self._name} weights loaded",
                 content=f"path={path}",
@@ -62,7 +77,8 @@ class ModelUnit:
         )
 
     def to(self, device: torch.device | str):
-        self._model.to(device)
+        target_device = self._device if self._device is not None else device
+        self._model.to(target_device)
 
     def train(self):
         self._model.train()

@@ -54,7 +54,7 @@ class NodeUnit:
                 fun=self._body,
             )
 
-            return out_val
+            return out_val if out_val is not None else {}
 
         else:
             return {}
@@ -85,7 +85,9 @@ class NodeUnit:
             expected_type = hints[name]
 
             for value in available:
-                if isinstance(value, expected_type) or issubclass(expected_type, type(value)):
+                if isinstance(expected_type, type) and (
+                        isinstance(value, expected_type) or issubclass(expected_type, type(value))
+                ):
                     args.append(value)
                     break
             else:

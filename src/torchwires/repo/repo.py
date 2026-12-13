@@ -18,11 +18,13 @@ class Repo:
             self,
             repo_name: str,
             experiment: str,
-            huggingface_repo_id: str | None = None
+            huggingface_repo_id: str | None = None,
+            load: bool = True,
     ):
         self._repo_name = repo_name
         self._experiment = experiment
         self._huggingface_repo_id = huggingface_repo_id
+        self._load = load
 
         self._models_repo = ModelsRepo()
         self._optimizers_repo = OptimizersRepo()
@@ -44,7 +46,8 @@ class Repo:
                 local_dir=self._repo_name,
             )
 
-        self.load()
+        if self._load:
+            self.load()
 
     @property
     def repo_name(self) -> str:
@@ -94,7 +97,6 @@ class Repo:
     def save(
             self,
             checkpoint: str = DEFAULT_CHECKPOINT_NAME,
-            push_to_huggingface: bool = True,
     ):
         self._models_repo.save(
             checkpoint=checkpoint,
@@ -113,46 +115,57 @@ class Repo:
             experiment=self._experiment,
         )
 
-        if self._huggingface_repo_id is not None and push_to_huggingface:
-            print_log(
-                title="Pushing to Huggingface",
-                content=f'repo-id={self._huggingface_repo_id}'
-            )
+    def push_to_huggingface(self):
+        if self._huggingface_repo_id is None:
+            raise ValueError("Cannot push to Hugging Face: 'huggingface_repo_id' is None")
 
-            api = HfApi()
+        print_log(
+            title="Pushing to Huggingface",
+            content=f'repo-id={self._huggingface_repo_id}'
+        )
 
-            api.upload_folder(
-                folder_path=self._repo_name,
-                repo_id=self._huggingface_repo_id,
-                repo_type="model",
-            )
+        api = HfApi()
+
+        api.upload_folder(
+            folder_path=self._repo_name,
+            repo_id=self._huggingface_repo_id,
+            repo_type="model",
+        )
 
     def register(
             self,
             name: str,
             value: nn.Module | torch.optim.Optimizer,
+            device: torch.device | str | None = None,
     ):
         if isinstance(value, nn.Module):
-            self._models_repo.register(
+            model_unit = self._models_repo.register(
                 name=name,
                 model=value,
-            ).load_model(
-                repo_name=self._repo_name,
-                experiment=self._experiment,
-                checkpoint=DEFAULT_CHECKPOINT_NAME
+                device=device,
             )
+            if self._load:
+                model_unit.load_model(
+                    repo_name=self._repo_name,
+                    experiment=self._experiment,
+                    checkpoint=DEFAULT_CHECKPOINT_NAME
+                )
 
         elif isinstance(value, torch.optim.Optimizer):
+            if device is not None:
+                raise ValueError(
+                    "Argument 'device' is only supported when registering an nn.Module"
+                )
             opt = self._optimizers_repo.register(
                 name=name,
                 optimizer=value,
             )
-
-            opt.load_optimizer(
-                repo_name=self._repo_name,
-                experiment=self._experiment,
-                checkpoint=DEFAULT_CHECKPOINT_NAME
-            )
+            if self._load:
+                opt.load_optimizer(
+                    repo_name=self._repo_name,
+                    experiment=self._experiment,
+                    checkpoint=DEFAULT_CHECKPOINT_NAME
+                )
 
             self._observer.track_features(opt.tracked_features)
         else:

@@ -18,6 +18,7 @@ class ModelsRepo:
             self,
             name: str,
             model: nn.Module,
+            device: torch.device | str | None = None,
     ) -> ModelUnit:
         if name in self._models:
             raise KeyError(f"Model {name} already registered")
@@ -25,13 +26,19 @@ class ModelsRepo:
         model_node = ModelUnit(
             name=name,
             model=model,
+            device=device,
         )
 
         self._models[name] = model_node
 
+        model_device = (
+            device
+            if device is not None
+            else getattr(next(model.parameters(), None), "device", "unknown")
+        )
         print_log(
             title=f"Model {name}",
-            content=f"has been registered",
+            content=f"has been registered (device={model_device})",
         )
 
         return model_node

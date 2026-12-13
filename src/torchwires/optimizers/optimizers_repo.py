@@ -16,7 +16,7 @@ class OptimizersRepo:
     def register(
             self,
             name: str,
-            optimizer: torch.optim.Optimizer | torch.optim.lr_scheduler.LRScheduler,
+            optimizer: torch.optim.Optimizer,
     ) -> OptimizerUnit:
         if name in self._optimizers:
             raise KeyError(f"Optimizer {name} already registered")

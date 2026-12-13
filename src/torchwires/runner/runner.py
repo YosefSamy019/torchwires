@@ -1,7 +1,6 @@
-from typing import Any, Dict, Literal
+from typing import Any, Callable, Literal
 
 import torch
-from jinja2.optimizer import Optimizer
 
 from ..callbacks.autosave_callback import AutoSaveCallback
 from ..callbacks.callbacks_repo import CallbacksRepo
@@ -32,14 +31,23 @@ class Runner:
             content=f"last complete epoch={self._get_last_complete_epoch()}",
         )
 
+    def _make_save_fn(self, push_to_huggingface: bool) -> Callable[[str], None]:
+        def _save(checkpoint: str):
+            self._repo.save(checkpoint=checkpoint)
+            if push_to_huggingface:
+                self._repo.push_to_huggingface()
+
+        return _save
+
     def enable_autosave(
             self,
             interval: int,
+            push_to_huggingface: bool = False,
     ):
         self._callbacks_repo.register_callback(
             AutoSaveCallback(
                 interval=interval,
-                save_function=lambda checkpoint: self._repo.save(checkpoint=checkpoint),
+                save_function=self._make_save_fn(push_to_huggingface),
             )
         )
 
@@ -49,10 +57,11 @@ class Runner:
             monitor: str,
             mode: Literal["min", "max"],
             aggregate_mode: Literal["mean", "sum", "last"],
+            push_to_huggingface: bool = False,
     ):
         self._callbacks_repo.register_callback(
             CheckpointCallback(
-                save_function=lambda checkpoint: self._repo.save(checkpoint=checkpoint),
+                save_function=self._make_save_fn(push_to_huggingface),
                 split=split,
                 monitor=monitor,
                 mode=mode,
@@ -116,19 +125,23 @@ class Runner:
             self,
             state: PassState,
             backprob_losses: list[str] | None = None,
+            grad_accum_steps: int = 1,
+            should_zero_grad: bool = True,
+            should_step: bool = True,
     ) -> dict[str, Any]:
         # FLAGS
         flag_train = state.split in ['train']
         flag_inference = state.split in ['val', 'test']
 
         # check flags
-        assert flag_train or flag_inference, ValueError(f"Unknown split {state.split}")
-        assert not (len(backprob_losses or []) > 0 and flag_inference), ValueError(
-            f"'backprob_losses' must be None in '{state.split}' Mode"
-        )
+        if not (flag_train or flag_inference):
+            raise ValueError(f"Unknown split {state.split}")
+        if len(backprob_losses or []) > 0 and flag_inference:
+            raise ValueError(f"'backprob_losses' must be None in '{state.split}' Mode")
 
         # set proper device
         self._models_repo.to(state.device)
+        state.to(state.device)
 
         # configure models
         if flag_train:
@@ -138,7 +151,7 @@ class Runner:
             self._models_repo.eval()
 
         # reset optimizers
-        if flag_train:
+        if flag_train and should_zero_grad:
             self._optimizers_repo.zero_grad()
 
         if flag_train:
@@ -146,6 +159,8 @@ class Runner:
                 state=state,
                 backprob_losses=backprob_losses,
                 flag_train=flag_train,
+                grad_accum_steps=grad_accum_steps,
+                should_step=should_step,
             )
 
         if flag_inference:
@@ -154,6 +169,8 @@ class Runner:
                     state=state,
                     backprob_losses=backprob_losses,
                     flag_train=flag_train,
+                    grad_accum_steps=grad_accum_steps,
+                    should_step=should_step,
                 )
 
         # observer
@@ -173,6 +190,8 @@ class Runner:
             state: PassState,
             backprob_losses: list[str] | None,
             flag_train: bool,
+            grad_accum_steps: int = 1,
+            should_step: bool = True,
     ):
         # execute wires
         for node in self._repo.nodes_repo.nodes:
@@ -183,10 +202,16 @@ class Runner:
         # back prob
         if flag_train:
             for backprob_loss in backprob_losses or []:
-                state[backprob_loss].backward()
+                loss_tensor = state[backprob_loss]
+                if loss_tensor is None:
+                    raise KeyError(f"Backprop loss '{backprob_loss}' was not produced in PassState")
+                if grad_accum_steps > 1:
+                    (loss_tensor / grad_accum_steps).backward()
+                else:
+                    loss_tensor.backward()
 
         # optimizer step
-        if flag_train:
+        if flag_train and should_step:
             optimizers_state = self._optimizers_repo.step()
             state.update(optimizers_state)
 
@@ -197,17 +222,25 @@ class Runner:
             device: str | torch.device,
             train_loader: torch.utils.data.DataLoader,
             val_loader: torch.utils.data.DataLoader | None = None,
+            grad_accum_steps: int = 1,
     ):
+        if grad_accum_steps < 1:
+            raise ValueError("grad_accum_steps must be >= 1")
+
         tqdm = Tqdm()
 
-        resume_epoch = (self._get_last_complete_epoch() or -1) + 1
+        total_train_batches = len(train_loader) if hasattr(train_loader, "__len__") else None
+        total_val_batches = (
+            len(val_loader) if val_loader is not None and hasattr(val_loader, "__len__") else None
+        )
 
-        self._callbacks_repo.notify_epoch_start()
+        last_complete_epoch = self._get_last_complete_epoch()
+        resume_epoch = 0 if last_complete_epoch is None else last_complete_epoch + 1
 
         if resume_epoch >= epochs:
             print_log(
                 title="Nothing to train",
-                content=f"last complete epoch={self._get_last_complete_epoch()}",
+                content=f"last complete epoch={last_complete_epoch}",
             )
             return
         else:
@@ -215,6 +248,8 @@ class Runner:
                 title="Start training",
                 content=f"from epoch={resume_epoch} to epoch={epochs}",
             )
+
+        self._callbacks_repo.notify_train_start()
 
         for epoch in range(resume_epoch, epochs):
 
@@ -241,12 +276,21 @@ class Runner:
                 else:
                     raise TypeError('train_loader must return a dict')
 
+                is_last_batch = (
+                    total_train_batches is not None and (batch_idx + 1) == total_train_batches
+                )
+                should_zero_grad = (batch_idx % grad_accum_steps) == 0
+                should_step = ((batch_idx + 1) % grad_accum_steps) == 0 or is_last_batch
+
                 new_record = self._run_batch(
                     train_app_state,
-                    backprob_losses=backprob_losses
+                    backprob_losses=backprob_losses,
+                    grad_accum_steps=grad_accum_steps,
+                    should_zero_grad=should_zero_grad,
+                    should_step=should_step,
                 )
 
-                tqdm.update(new_record)
+                tqdm.update(new_record, total_batches=total_train_batches)
 
                 self._callbacks_repo.notify_train_batch(
                     train_record=train_app_state.__dict__,
@@ -276,7 +320,7 @@ class Runner:
                         backprob_losses=None
                     )
 
-                    tqdm.update(new_record)
+                    tqdm.update(new_record, total_batches=total_val_batches)
 
                     self._callbacks_repo.notify_val_batch(
                         val_record=val_app_state.__dict__,
@@ -288,11 +332,62 @@ class Runner:
 
         self._callbacks_repo.notify_train_end()
 
+    def evaluate(
+            self,
+            loader: torch.utils.data.DataLoader,
+            device: str | torch.device,
+            split: Literal["val", "test"] = "test",
+    ) -> dict[str, float]:
+        """Run a full evaluation pass over a DataLoader and return mean tracked metrics."""
+        if split not in ("val", "test"):
+            raise ValueError(f"split must be 'val' or 'test', got '{split}'")
+
+        tqdm = Tqdm()
+        total_batches = len(loader) if hasattr(loader, "__len__") else None
+        last_complete_epoch = self._get_last_complete_epoch()
+        eval_epoch = 0 if last_complete_epoch is None else last_complete_epoch
+
+        metric_sums: dict[str, float] = {}
+        metric_counts: dict[str, int] = {}
+        base_keys = {"epoch", "batch", "split", "device"}
+
+        for batch_idx, batch_values in enumerate(loader):
+            if not isinstance(batch_values, dict):
+                raise TypeError("loader must return a dict")
+
+            eval_state = PassState(
+                epoch=eval_epoch,
+                batch=batch_idx,
+                device=device,
+                split=split,
+            )
+            eval_state.update(batch_values)
+
+            new_record = self._run_batch(
+                eval_state,
+                backprob_losses=None,
+            )
+            tqdm.update(new_record, total_batches=total_batches)
+
+            for key, value in new_record.items():
+                if key in base_keys or value is None:
+                    continue
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    metric_sums[key] = metric_sums.get(key, 0.0) + float(value)
+                    metric_counts[key] = metric_counts.get(key, 0) + 1
+
+        tqdm.new_line()
+
+        return {
+            key: metric_sums[key] / metric_counts[key]
+            for key in metric_sums
+        }
+
     def inference(
             self,
             device: str | torch.device,
             inputs: dict[str, Any],
-    ) -> Dict[str, dict[str, Any]]:
+    ) -> dict[str, Any]:
         test_app_state = PassState(
             epoch=0,
             batch=0,
@@ -304,7 +399,7 @@ class Runner:
         if isinstance(inputs, dict):
             test_app_state.update(inputs)
         else:
-            raise TypeError('inputs must return a dict')
+            raise TypeError('inputs must be a dict')
 
         _ = self._run_batch(
             test_app_state,
