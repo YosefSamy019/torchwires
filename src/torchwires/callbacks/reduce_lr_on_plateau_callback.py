@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from .base_callback import MetricMonitorCallback
 from ..common.logger.logger import print_log
@@ -36,8 +36,23 @@ class ReduceLROnPlateauCallback(MetricMonitorCallback):
         self._min_lr = min_lr
         self._counter = 0
 
-    def on_train_start(self):
-        self._counter = 0
+    @property
+    def state_key(self) -> str:
+        return (
+            f"reduce_lr_on_plateau:{self._optimizer.name}:"
+            f"{self._split}:{self._monitor}:{self._mode}:{self._aggregate_mode}"
+        )
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            **super().state_dict(),
+            "counter": self._counter,
+        }
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        super().load_state_dict(state)
+        if "counter" in state:
+            self._counter = int(state["counter"])
 
     def on_epoch_end(self):
         try:

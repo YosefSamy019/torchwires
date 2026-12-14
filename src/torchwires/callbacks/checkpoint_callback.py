@@ -5,6 +5,8 @@ from ..common.logger.logger import print_log
 
 
 class CheckpointCallback(MetricMonitorCallback):
+    _epoch_end_priority = 1
+
     def __init__(
             self,
             save_function: Callable[[str], None],
@@ -21,6 +23,10 @@ class CheckpointCallback(MetricMonitorCallback):
         )
         self._save_function = save_function
         self._checkpoint_name = f"checkpoint {self._split}-{self._monitor}-{self._mode}"
+
+    @property
+    def state_key(self) -> str:
+        return f"checkpoint:{self._split}:{self._monitor}:{self._mode}:{self._aggregate_mode}"
 
     def on_epoch_end(self):
         try:

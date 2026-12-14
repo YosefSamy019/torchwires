@@ -1,4 +1,5 @@
 from abc import ABC
+import math
 from typing import Any, Literal
 
 import numpy as np
@@ -6,6 +7,18 @@ import torch
 
 
 class BaseCallback(ABC):
+    _epoch_end_priority: int = 0
+
+    @property
+    def state_key(self) -> str:
+        return self.__class__.__name__
+
+    def state_dict(self) -> dict[str, Any]:
+        return {}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        pass
+
     def on_train_start(self):
         pass
 
@@ -96,3 +109,23 @@ class MetricMonitorCallback(BaseCallback):
         if self._mode == "min":
             return value < self._best_value
         return value > self._best_value
+
+    def state_dict(self) -> dict[str, Any]:
+        if math.isinf(self._best_value):
+            best_value: float | str = "inf" if self._best_value > 0 else "-inf"
+        else:
+            best_value = self._best_value
+        return {"best_value": best_value}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        if "best_value" not in state:
+            return
+        value = state["best_value"]
+        if value == "inf":
+            self._best_value = float("inf")
+        elif value == "-inf":
+            self._best_value = float("-inf")
+        elif value is None:
+            self._best_value = float("inf") if self._mode == "min" else float("-inf")
+        else:
+            self._best_value = float(value)

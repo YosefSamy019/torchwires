@@ -75,7 +75,7 @@ class Observer:
                 content=f"json={cache_path}",
             )
 
-    def observe(self, state: PassState) -> Dict[Any, Any]:
+    def build_record(self, state: PassState) -> Dict[Any, Any]:
         # track main features
         new_record = state.get_base_record()
 
@@ -90,6 +90,10 @@ class Observer:
 
             new_record[feature] = value
 
+        return new_record
+
+    def observe(self, state: PassState) -> Dict[Any, Any]:
+        new_record = self.build_record(state=state)
         self._history_dict.append(new_record)
 
         return new_record

@@ -5,6 +5,8 @@ from ..common.logger.logger import print_log
 
 
 class AutoSaveCallback(BaseCallback):
+    _epoch_end_priority = 2
+
     def __init__(
             self,
             save_function: Callable[[str], None],
@@ -17,6 +19,17 @@ class AutoSaveCallback(BaseCallback):
         self._interval = interval
 
         self._last_epoch_no: int | None = None
+
+    @property
+    def state_key(self) -> str:
+        return f"autosave:{self._interval}"
+
+    def state_dict(self) -> dict[str, Any]:
+        return {"last_epoch_no": self._last_epoch_no}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        if "last_epoch_no" in state:
+            self._last_epoch_no = state["last_epoch_no"]
 
     def on_train_batch(
             self,

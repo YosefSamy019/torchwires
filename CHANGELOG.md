@@ -12,6 +12,19 @@ All notable changes to this project are documented in this file.
 
 - Nothing
 
+## [1.1.2] - 2026-12-14
+
+### Added
+
+- Callback state persistence via JSON (`<checkpoint>/callbacks.json`) with `state_key`, `state_dict`, and `load_state_dict` on `BaseCallback`, `MetricMonitorCallback`, `CheckpointCallback`, `EarlyStoppingCallback`, `ReduceLROnPlateauCallback`, and `AutoSaveCallback`, integrated with `CallbacksRepo` and `Repo.save()` / `Repo.load()` / `Repo.register_callback()`.
+- Opt-in `observe: bool = False` parameter on `Runner.evaluate(...)` to allow recording evaluation batches to `Observer` / `history.json` only when explicitly requested.
+
+### Fixed
+
+- Prevented `Runner.inference()` and `Runner.evaluate()` from polluting `Observer` history and overwriting `history.json` by separating `Observer.build_record()` from `Observer.observe()` and adding `observe: bool` to `Runner._run_batch()`.
+- Preserved `EarlyStoppingCallback` and `ReduceLROnPlateauCallback` plateau counters across resume (`on_train_start` no longer resets `_counter` to `0`), and restored callback states automatically when resuming with `Repo(..., load=True)` or `Repo.load(...)`.
+- Ordered `CallbacksRepo.notify_epoch_end()` so metric/LR callbacks update state before `CheckpointCallback` and `AutoSaveCallback` write checkpoints and `callbacks.json`.
+
 ## [1.1.1] - 2026-12-14
 
 ### Added

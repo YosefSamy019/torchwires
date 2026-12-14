@@ -5,6 +5,8 @@ import torch
 from torch import nn
 from huggingface_hub import snapshot_download, HfApi
 
+from ..callbacks.base_callback import BaseCallback
+from ..callbacks.callbacks_repo import CallbacksRepo
 from ..common.logger.logger import print_log
 from ..constants.constants import DEFAULT_CHECKPOINT_NAME
 from ..models.models_repo import ModelsRepo
@@ -25,11 +27,13 @@ class Repo:
         self._experiment = experiment
         self._huggingface_repo_id = huggingface_repo_id
         self._load = load
+        self._active_checkpoint: str | None = DEFAULT_CHECKPOINT_NAME if load else None
 
         self._models_repo = ModelsRepo()
         self._optimizers_repo = OptimizersRepo()
         self._observer = Observer()
         self._nodes_repo = NodesRepo()
+        self._callbacks_repo = CallbacksRepo()
 
         os.makedirs(self._repo_name, exist_ok=True)
         os.makedirs(os.path.join(self._repo_name, self.experiment), exist_ok=True)
@@ -73,10 +77,16 @@ class Repo:
     def nodes_repo(self) -> NodesRepo:
         return self._nodes_repo
 
+    @property
+    def callbacks_repo(self) -> CallbacksRepo:
+        return self._callbacks_repo
+
     def load(
             self,
             checkpoint: str = DEFAULT_CHECKPOINT_NAME,
     ):
+        self._active_checkpoint = checkpoint
+
         self._models_repo.load(
             checkpoint=checkpoint,
             repo_name=self._repo_name,
@@ -90,6 +100,12 @@ class Repo:
         )
 
         self._observer.load(
+            repo_name=self._repo_name,
+            experiment=self._experiment,
+        )
+
+        self._callbacks_repo.load(
+            checkpoint=checkpoint,
             repo_name=self._repo_name,
             experiment=self._experiment,
         )
@@ -111,6 +127,12 @@ class Repo:
         )
 
         self._observer.save(
+            repo_name=self._repo_name,
+            experiment=self._experiment,
+        )
+
+        self._callbacks_repo.save(
+            checkpoint=checkpoint,
             repo_name=self._repo_name,
             experiment=self._experiment,
         )
@@ -191,3 +213,15 @@ class Repo:
 
         for f in tracked_features or []:
             self._observer.track_feature(f)
+
+    def register_callback(self, callback: BaseCallback) -> str:
+        key = self._callbacks_repo.register_callback(callback)
+        if self._active_checkpoint is not None:
+            self._callbacks_repo.load_callback(
+                key=key,
+                callback=callback,
+                repo_name=self._repo_name,
+                experiment=self._experiment,
+                checkpoint=self._active_checkpoint,
+            )
+        return key

@@ -3,7 +3,6 @@ from typing import Any, Callable, Literal
 import torch
 
 from ..callbacks.autosave_callback import AutoSaveCallback
-from ..callbacks.callbacks_repo import CallbacksRepo
 from ..callbacks.checkpoint_callback import CheckpointCallback
 from ..callbacks.early_stopping_callback import EarlyStoppingCallback
 from ..callbacks.reduce_lr_on_plateau_callback import ReduceLROnPlateauCallback
@@ -24,7 +23,7 @@ class Runner:
         self._optimizers_repo = repo.optimizers_repo
         self._observer = repo.observer
 
-        self._callbacks_repo = CallbacksRepo()
+        self._callbacks_repo = repo.callbacks_repo
 
         print_log(
             title="Runner has been initialized",
@@ -44,7 +43,7 @@ class Runner:
             interval: int,
             push_to_huggingface: bool = False,
     ):
-        self._callbacks_repo.register_callback(
+        self._repo.register_callback(
             AutoSaveCallback(
                 interval=interval,
                 save_function=self._make_save_fn(push_to_huggingface),
@@ -59,7 +58,7 @@ class Runner:
             aggregate_mode: Literal["mean", "sum", "last"],
             push_to_huggingface: bool = False,
     ):
-        self._callbacks_repo.register_callback(
+        self._repo.register_callback(
             CheckpointCallback(
                 save_function=self._make_save_fn(push_to_huggingface),
                 split=split,
@@ -77,7 +76,7 @@ class Runner:
             aggregate_mode: Literal["mean", "sum", "last"],
             patience: int,
     ):
-        self._callbacks_repo.register_callback(
+        self._repo.register_callback(
             EarlyStoppingCallback(
                 split=split,
                 monitor=monitor,
@@ -100,7 +99,7 @@ class Runner:
     ):
         optimizer: OptimizerUnit = self._optimizers_repo.get(optimizer_name)
 
-        self._callbacks_repo.register_callback(
+        self._repo.register_callback(
             ReduceLROnPlateauCallback(
                 optimizer=optimizer,
                 split=split,
@@ -128,6 +127,7 @@ class Runner:
             grad_accum_steps: int = 1,
             should_zero_grad: bool = True,
             should_step: bool = True,
+            observe: bool = True,
     ) -> dict[str, Any]:
         # FLAGS
         flag_train = state.split in ['train']
@@ -174,14 +174,17 @@ class Runner:
                 )
 
         # observer
-        new_record = self._observer.observe(state=state)
+        if observe:
+            new_record = self._observer.observe(state=state)
 
-        # observer save
-        self._observer.save(
-            repo_name=self._repo.repo_name,
-            experiment=self._repo.experiment,
-            silent=True
-        )
+            # observer save
+            self._observer.save(
+                repo_name=self._repo.repo_name,
+                experiment=self._repo.experiment,
+                silent=True
+            )
+        else:
+            new_record = self._observer.build_record(state=state)
 
         return new_record
 
@@ -337,6 +340,7 @@ class Runner:
             loader: torch.utils.data.DataLoader,
             device: str | torch.device,
             split: Literal["val", "test"] = "test",
+            observe: bool = False,
     ) -> dict[str, float]:
         """Run a full evaluation pass over a DataLoader and return mean tracked metrics."""
         if split not in ("val", "test"):
@@ -366,6 +370,7 @@ class Runner:
             new_record = self._run_batch(
                 eval_state,
                 backprob_losses=None,
+                observe=observe,
             )
             tqdm.update(new_record, total_batches=total_batches)
 
@@ -403,7 +408,8 @@ class Runner:
 
         _ = self._run_batch(
             test_app_state,
-            backprob_losses=None
+            backprob_losses=None,
+            observe=False,
         )
 
         return test_app_state.__dict__
